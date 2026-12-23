@@ -5,7 +5,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LVGL 拼音字典生成器</title>
-<script src="https://cdn.jsdelivr.net/npm/pinyin-pro@3.18.2/dist/index.js"></script>
+<script src="vendor/pinyin-pro-3.18.2.js"></script>
+<script src="vendor/unihan-mandarin-17.0.0.js"></script>
+<script src="dict-generator.js"></script>
 <script src="freq_order.js"></script>
 <style>
 :root {
@@ -64,6 +66,9 @@ button {
     font-size: 14px;
 }
 button:hover { opacity: 0.9; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+#status { margin: 12px 0; line-height: 1.6; white-space: pre-wrap; }
+#fontOutput { width: 100%; box-sizing: border-box; }
 #output {
     background: #f5f5f5;
     border: 1px solid var(--border);
@@ -122,37 +127,41 @@ footer {
 
     <div class="section">
         <label>🔢 范围参数（Ranges）</label>
-        <small>Ranges and/or characters to include. e.g. <code>0x4E00-0x9FA5,0x3400-0x4DBF</code></small>
+        <small>Unicode 码点或范围，例如 <code>0x4E00-0x9FA5,0x3400-0x4DBF</code></small>
         <input type="text" id="ranges" value="0x4E00-0x9FA5">
     </div>
 
     <div class="section">
         <label>🔣 符号参数（Symbols）</label>
-        <small>List of characters to include. e.g. <code>你好世界测试</code></small>
-        <textarea id="symbols" placeholder="输入额外需要包含的汉字，可留空"></textarea>
+        <small>额外汉字、字母、数字、标点等，例如 <code>你好世界ABC123，！</code>；非汉字会导出到字体字符集，不混入拼音候选。</small>
+        <textarea id="symbols" placeholder="输入额外需要包含的字符，可留空"></textarea>
     </div>
 
     <div class="section">
-        <button onclick="generate()">生成字典</button>
-        <button onclick="copyOutput()">复制到剪贴板</button>
-        <button onclick="downloadFile()">下载 .c 文件</button>
+        <label><input type="checkbox" id="multiple"> 包含多音字的其他读音（增大词库）</label>
+    </div>
+    <div class="section">
+        <button id="generate">生成字典</button>
+        <button id="copyOutput" disabled>复制到剪贴板</button>
+        <button id="downloadFile" disabled>下载 .c 文件</button>
+        <p id="status" role="status" aria-live="polite"></p>
     </div>
 
     <div class="section">
         <label>🧩 输出结果：</label>
         <pre id="output">（生成结果将在此显示）</pre>
     </div>
+    <div class="section">
+        <label for="fontOutput">🔤 字体字符集（去重）</label>
+        <small>用于字体生成器；包含所选汉字、非汉字及补充平面字符。四字节汉字不进入旧版 100ask 拼音候选。</small>
+        <textarea id="fontOutput" readonly placeholder="（字符集将在此显示）"></textarea>
+        <button id="downloadFont" disabled>下载字符集 .txt</button>
+    </div>
 </main>
 
 <section id="comments" style="max-width:960px; margin:40px auto; background:#fff; border-radius:10px; box-shadow:0 2px 10px rgba(0,0,0,0.05); padding:24px;">
     <h3 style="margin-top:0;">💬 评论 / Comments</h3>
-    <script src="https://utteranc.es/client.js"
-        repo="iamshiqing/lvgl-pinyin-dict-generator"
-        issue-term="pathname"
-        theme="github-light"
-        crossorigin="anonymous"
-        async>
-    </script>
+
 </section>
 
 <footer>
@@ -171,129 +180,12 @@ footer {
   </div>
 
   <!-- 访问统计 -->
-  <script async src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
+
 </footer>
 
 
 
-<script>
-// 常用拼音顺序表（精简，可扩展）
-const pinyin_order = [
-"a","ai","an","ang","ao","ba","bai","ban","bang","bao","bei","ben","beng","bi","bian","biao","bie","bin","bing","bo","bu",
-"ca","cai","can","cang","cao","ce","cen","ceng","cha","chai","chan","chang","chao","che","chen","cheng","chi","chong","chou","chu","chuai","chuan","chuang","chui","chun","chuo",
-"ci","cong","cou","cu","cuan","cui","cun","cuo","da","dai","dan","dang","dao","de","deng","di","dian","diao","die","ding","diu","dong","dou","du","duan","dui","dun","duo",
-"e","en","er","fa","fan","fang","fei","fen","feng","fo","fou","fu","ga","gai","gan","gang","gao","ge","gei","gen","geng","gong","gou","gu","gua","guai","guan","guang","gui","gun","guo",
-"ha","hai","han","hang","hao","he","hei","hen","heng","hong","hou","hu","hua","huai","huan","huang","hui","hun","huo",
-"ji","jia","jian","jiang","jiao","jie","jin","jing","jiong","jiu","ju","juan","jue","jun",
-"ka","kai","kan","kang","kao","ke","ken","keng","kong","kou","ku","kua","kuai","kuan","kuang","kui","kun","kuo",
-"la","lai","lan","lang","lao","le","lei","leng","li","lia","lian","liang","liao","lie","lin","ling","liu","long","lou","lu","lv","luan","lue","lun","luo",
-"ma","mai","man","mang","mao","me","mei","men","meng","mi","mian","miao","mie","min","ming","mo","mou","mu",
-"na","nai","nan","nang","nao","ne","nei","nen","neng","ni","nian","niang","niao","nie","nin","ning","niu","nong","nu","nv","nuan","nue","nuo",
-"o","ou","pa","pai","pan","pang","pao","pei","pen","peng","pi","pian","piao","pie","pin","ping","po","pou","pu",
-"qi","qia","qian","qiang","qiao","qie","qin","qing","qiong","qiu","qu","quan","que","qun",
-"ran","rang","rao","re","ren","reng","ri","rong","rou","ru","ruan","rui","run","ruo",
-"sa","sai","san","sang","sao","se","sen","sha","shai","shan","shang","shao","she","shen","sheng","shi","shou","shu","shua","shuai","shuan","shuang","shui","shun","shuo",
-"si","song","sou","su","suan","sui","sun","suo",
-"ta","tai","tan","tang","tao","te","teng","ti","tian","tiao","tie","ting","tong","tou","tu","tuan","tui","tun","tuo",
-"wa","wai","wan","wang","wei","wen","weng","wo","wu",
-"xi","xia","xian","xiang","xiao","xie","xin","xing","xiong","xiu","xu","xuan","xue","xun",
-"ya","yan","yang","yao","ye","yi","yin","ying","yo","yong","you","yu","yuan","yue","yun",
-"za","zai","zan","zang","zao","ze","zei","zen","zeng","zha","zhai","zhan","zhang","zhao","zhe","zhen","zheng","zhi","zhong","zhou","zhu","zhua","zhuai","zhuan","zhuang","zhui","zhun","zhuo",
-"zi","zong","zou","zu","zuan","zui","zun","zuo"
-];
-
-let freqMap = {};
-
-function initFreqMap() {
-    if (!window.HZ_FREQ_ORDER) {
-        console.warn("⚠️ 未加载字频表");
-        return;
-    }
-
-    freqMap = {};
-    window.HZ_FREQ_ORDER.forEach(item => {
-        freqMap[item.char] = item.order;
-    });
-
-    console.log(`✅ 已加载 ${Object.keys(freqMap).length} 个字的顺序`);
-}
-
-document.addEventListener("DOMContentLoaded", initFreqMap);
-
-function parseRanges(rangeStr) {
-    let chars = [];
-    const parts = rangeStr.split(",");
-    for (let p of parts) {
-        p = p.trim();
-        if (!p) continue;
-        if (p.includes("-")) {
-            let [start, end] = p.split("-");
-            let s = parseInt(start, 16);
-            let e = parseInt(end, 16);
-            for (let i = s; i <= e; i++) {
-                chars.push(String.fromCharCode(i));
-            }
-        } else if (p.startsWith("0x")) {
-            chars.push(String.fromCharCode(parseInt(p, 16)));
-        }
-    }
-    return chars.join("");
-}
-
-function generate() {
-    const dictName = document.getElementById("dictName").value || "your_pinyin_dict";
-    const ranges = document.getElementById("ranges").value;
-    const symbols = document.getElementById("symbols").value;
-
-    // 合并字符集
-    let chars = parseRanges(ranges) + symbols;
-    // 过滤中文范围 (CJK Unified Ideographs)
-    chars = [...new Set([...chars].filter(ch => /[\u4E00-\u9FFF]/.test(ch)))].join("");
-
-    let dict = {};
-    for (let py of pinyin_order) dict[py] = "";
-
-    for (let ch of chars) {
-        // 仅处理中文字符
-        if (/[\u4E00-\u9FFF]/.test(ch)) {
-            // 使用 pinyin-pro 转换为无声调拼音
-            const py = window.pinyinPro.pinyin(ch, { toneType: 'none' }).toLowerCase();
-            if (dict[py] !== undefined) dict[py] += ch;
-        }
-    }
-
-
-    let out = `lv_100ask_pinyin_dict_t ${dictName}[] = {\n`;
-    for (let py of pinyin_order) {
-        if (dict[py] && dict[py].length > 0) {
-            let arr = [...dict[py]];
-
-            // 按 order 升序排序（小 → 大，高频字在前）
-            arr.sort((a, b) => (freqMap[a] ?? 99999) - (freqMap[b] ?? 99999));
-
-            dict[py] = arr.join('');
-            out += `    { "${py}", "${dict[py]}" },\n`;
-        }
-    }
-    out += "    { NULL, NULL }\n};";
-
-    document.getElementById("output").textContent = out;
-}
-
-function copyOutput() {
-    navigator.clipboard.writeText(document.getElementById("output").textContent);
-    alert("已复制到剪贴板！");
-}
-
-function downloadFile() {
-    const name = document.getElementById("dictName").value || "your_pinyin_dict";
-    const blob = new Blob([document.getElementById("output").textContent], { type: "text/plain;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${name}.c`;
-    a.click();
-}
-</script>
+<script src="app.js"></script>
 
 </body>
 </html>
